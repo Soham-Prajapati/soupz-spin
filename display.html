@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Now Playing</title>
+  <link rel="stylesheet" href="display.css" />
+</head>
+<body>
+  <canvas id="colorSampler" width="20" height="20" hidden></canvas>
+
+  <div id="bgA" class="bg-layer"></div>
+  <div id="bgB" class="bg-layer"></div>
+  <div id="scrim"></div>
+
+  <div id="chip">
+    <div class="art-stack">
+      <img id="chipArtA" class="art-layer" alt="" />
+      <img id="chipArtB" class="art-layer" alt="" />
+    </div>
+    <div id="chipText">
+      <div id="chipTitle">Open YouTube Music and press play</div>
+      <div id="chipArtist"></div>
+    </div>
+  </div>
+
+  <div id="lyricsWrap">
+    <div id="lyrics"></div>
+    <div id="noLyrics" hidden></div>
+  </div>
+
+  <div id="heroWrap">
+    <div class="art-stack">
+      <img id="heroArtA" class="art-layer" alt="" />
+      <img id="heroArtB" class="art-layer" alt="" />
+    </div>
+    <div id="heroTitle"></div>
+    <div id="heroArtist"></div>
+  </div>
+
+  <div id="controls">
+    <button id="btnPrev" title="Previous"></button>
+    <button id="btnPlayPause" title="Play/Pause"></button>
+    <button id="btnNext" title="Next"></button>
+    <div id="controlsSpacer"></div>
+    <button id="btnToggleView" title="Switch view"></button>
+  </div>
+
+  <div id="progress"><div id="progressFill"></div></div>
+
+  <script src="display.js"></script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Now Playing Screensaver: YT Music",
+  "version": "0.1.0",
+  "description": "Fullscreen now-playing display for YouTube Music: hi-res art, synced lyrics, ambient backdrop. Built for a second monitor.",
+  "permissions": ["storage", "system.display", "windows"],
+  "host_permissions": [
+    "https://music.youtube.com/*",
+    "https://lrclib.net/*",
+    "https://itunes.apple.com/*",
+    "https://api.lyrics.ovh/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://music.youtube.com/*"],
+      "js": ["content-ytmusic.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Open Now Playing Screensaver"
+  }
+}
