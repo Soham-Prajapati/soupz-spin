@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Lyric Alignment Prototype</title>
+<style>
+  body { font-family: -apple-system, system-ui, sans-serif; background:#111; color:#eee; padding:32px; max-width: 900px; margin:0 auto; }
+  textarea { width:100%; min-height:90px; background:#1c1c1c; color:#eee; border:1px solid #333; border-radius:8px; padding:10px; font-family: inherit; font-size:14px; }
+  input[type=file] { color:#eee; }
+  button { background:#e7b65c; color:#111; border:none; padding:10px 18px; border-radius:8px; font-weight:600; cursor:pointer; margin-top:12px; }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  #status { margin-top:14px; font-size:13px; opacity:.75; white-space:pre-wrap; }
+  #timeline { position:relative; height:60px; background:#1c1c1c; border-radius:8px; margin-top:20px; overflow:hidden; }
+  .word-block { position:absolute; top:8px; bottom:8px; background:rgba(231,182,92,0.35); border:1px solid #e7b65c; border-radius:4px; font-size:11px; color:#fff; display:flex; align-items:center; justify-content:center; overflow:hidden; padding:0 2px; }
+  audio { width:100%; margin-top:12px; }
+  h1 { font-size:20px; }
+  h2 { font-size:14px; opacity:.7; font-weight:600; margin-top:28px; }
+  p.lead { opacity:.7; font-size:14px; line-height:1.5; }
+  #wordList { margin-top:14px; font-size:13px; line-height:1.8; font-family: "SF Mono", Menlo, monospace; }
+</style>
+</head>
+<body>
+  <h1>Lyric forced-alignment prototype</h1>
+  <p class="lead">
+    Step 1 of the word-level karaoke idea: prove a small model can align <em>known</em>
+    lyric text to audio timing. English only, standalone — not wired into the
+    screensaver yet. Must be served over http(s), not opened directly as a
+    <code>file://</code> path (see README in this folder for why).
+  </p>
+
+  <h2>1. Audio clip — a short, mostly solo-vocal 5–20s clip is easiest to debug with first</h2>
+  <input type="file" id="audioInput" accept="audio/*" />
+  <audio id="audioPreview" controls></audio>
+
+  <h2>2. Exact lyric text for that clip</h2>
+  <textarea id="lyricText" placeholder="i found a love for me"></textarea>
+
+  <button id="runBtn" disabled>Run alignment</button>
+  <div id="status"></div>
+
+  <h2>Result</h2>
+  <div id="timeline"></div>
+  <div id="wordList"></div>
+
+  <script type="module">
+    import { AutoProcessor, AutoModelForCTC, AutoTokenizer, read_audio } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3/+esm';
+
+    // English-only CTC model with a published ONNX build for transformers.js.
+    const MODEL_ID = 'Xenova/wav2vec2-base-960h';
+
+    const audioInput = document.getElementById('audioInput');
+    const audioPreview = document.getElementById('audioPreview');
+    const lyricText = document.getElementById('lyricText');
+    const runBtn = document.getElementById('runBtn');
+    const statusEl = document.getElementById('status');
+    const timelineEl = document.getElementById('timeline');
+    const wordListEl = document.getElementById('wordList');
+
+    let audioSamples = null; // Float32Array, mono, 16kHz
+    let audioObjectUrl = null;
+
+    audioInput.addEventListener('change', async () => {
+      const file = audioInput.files[0];
+      if (!file) return;
+      if (audioObjectUrl) URL.revokeObjectURL(audioObjectUrl);
+      audioObjectUrl = URL.createObjectURL(file);
+      audioPreview.src = audioObjectUrl;
+      statusEl.textContent = 'Decoding audio...';
+      audioSamples = await read_audio(audioObjectUrl, 16000); // model expects mono @ 16kHz
+      statusEl.textContent = `Loaded ${audioSamples.length} samples (~${(audioSamples.length / 16000).toFixed(1)}s).`;
+      checkReady();
+    });
+
+    lyricText.addEventListener('input', checkReady);
+    function checkReady() {
+      runBtn.disabled = !(audioSamples && lyricText.value.trim());
+    }
+
+    let processor, tokenizer, model;
+    async function loadModel() {
+      if (model) return;
+      statusEl.textContent = 'Loading model (first run downloads it, cached after that)...';
+      processor = await AutoProcessor.from_pretrained(MODEL_ID);
+      tokenizer = await AutoTokenizer.from_pretrained(MODEL_ID);
+      model = await AutoModelForCTC.from_pretrained(MODEL_ID);
+      statusEl.textContent = 'Model loaded.';
+    }
+
+    // --- Forced alignment core ---
+    // Ported from the standard wav2vec2 forced-alignment approach (trellis +
+    // Viterbi backtrack + repeat/word merge). This part is the well-defined,
+    // deterministic algorithm — the integration glue above and below it is
+    // the part most likely to need adjusting once you actually run this.
+
+    function getTrellis(emission, tokens, blankId) {
+      const numFrame = emission.length;
+      const numTokens = tokens.length;
+      const trellis = [];
+      for (let i = 0; i <= numFrame; i++) trellis.push(new Float64Array(numTokens + 1).fill(-Infinity));
+      trellis[0][0] = 0;
+
+      let cum = 0;
+      for (let t = 0; t < numFrame; t++) {
+        cum += emission[t][blankId];
+        trellis[t + 1][0] = cum;
+      }
+      for (let t = numFrame + 1 - numTokens; t <= numFrame; t++) {
+        if (t >= 0) trellis[t][0] = Infinity;
+      }
+
+      for (let t = 0; t < numFrame; t++) {
+        for (let j = 0; j < numTokens; j++) {
+          const stay = trellis[t][j + 1] + emission[t][blankId];
+          const change = trellis[t][j] + emission[t][tokens[j]];
+          trellis[t + 1][j + 1] = Math.max(stay, change);
+        }
+      }
+      return trellis;
+    }
+
+    function backtrack(trellis, emission, tokens, blankId) {
+      let t = trellis.length - 1;
+      let j = trellis[0].length - 1;
+      const path = [{ tokenIndex: j - 1, timeIndex: t - 1, score: Math.exp(emission[t - 1][blankId]) }];
+
+      while (j > 0) {
+        const pStay = emission[t - 1][blankId];
+        const pChange = emission[t - 1][tokens[j - 1]];
+        const stayed = trellis[t - 1][j] + pStay;
+        const changed = trellis[t - 1][j - 1] + pChange;
+        t -= 1;
+        if (changed > stayed) j -= 1;
+        const prob = Math.exp(changed > stayed ? pChange : pStay);
+        path.push({ tokenIndex: j - 1, timeIndex: t - 1, score: prob });
+      }
+      while (t > 0) {
+        path.push({ tokenIndex: j - 1, timeIndex: t - 1, score: Math.exp(emission[t - 1][blankId]) });
+        t -= 1;
+      }
+      return path.reverse();
+    }
+
+    function mergeRepeats(path, refChars) {
+      const segments = [];
+      let i1 = 0;
+      while (i1 < path.length) {
+        let i2 = i1;
+        while (i2 < path.length && path[i2].tokenIndex === path[i1].tokenIndex) i2++;
+        const score = path.slice(i1, i2).reduce((s, p) => s + p.score, 0) / (i2 - i1);
+        segments.push({ label: refChars[path[i1].tokenIndex], start: path[i1].timeIndex, end: path[i2 - 1].timeIndex + 1, score });
+        i1 = i2;
+      }
+      return segments;
+    }
+
+    function mergeWords(segments, separator) {
+      const words = [];
+      let i1 = 0, i2 = 0;
+      while (i1 < segments.length) {
+        if (i2 >= segments.length || segments[i2].label === separator) {
+          if (i1 !== i2) {
+            const segs = segments.slice(i1, i2);
+            const word = segs.map((s) => s.label).join('');
+            const totalLen = segs.reduce((s, seg) => s + (seg.end - seg.start), 0);
+            const score = segs.reduce((s, seg) => s + seg.score * (seg.end - seg.start), 0) / totalLen;
+            words.push({ word, start: segs[0].start, end: segs[segs.length - 1].end, score });
+          }
+          i1 = i2 + 1;
+          i2 = i1;
+        } else {
+          i2 += 1;
+        }
+      }
+      return words;
+    }
+
+    // Map reference text to this tokenizer's token ids. transformers.js
+    // tokenizers don't have a single universally-documented "give me the id
+    // for this single character" call, so this tries a couple of likely
+    // access patterns. If it throws, console.log(tokenizer) and look for
+    // whatever the real vocab lookup is on your installed version.
+    function charToId(ch) {
+      if (typeof tokenizer.model?.convert_tokens_to_ids === 'function') {
+        return tokenizer.model.convert_tokens_to_ids(ch);
+      }
+      if (tokenizer.model?.vocab && ch in tokenizer.model.vocab) {
+        return tokenizer.model.vocab[ch];
+      }
+      throw new Error(`Don't know how to map "${ch}" to a token id on this tokenizer build — log the tokenizer object and check.`);
+    }
+
+    runBtn.addEventListener('click', async () => {
+      runBtn.disabled = true;
+      try {
+        await loadModel();
+
+        statusEl.textContent = 'Running model on audio...';
+        const inputs = await processor(audioSamples);
+        const { logits } = await model(inputs);
+
+        const [, numFrame, vocabSize] = logits.dims;
+        const raw = logits.data; // flat array
+        const emission = [];
+        for (let t = 0; t < numFrame; t++) {
+          const row = new Float64Array(vocabSize);
+          let max = -Infinity;
+          for (let v = 0; v < vocabSize; v++) {
+            row[v] = raw[t * vocabSize + v];
+            if (row[v] > max) max = row[v];
+          }
+          let sumExp = 0;
+          for (let v = 0; v < vocabSize; v++) sumExp += Math.exp(row[v] - max);
+          const logSum = max + Math.log(sumExp);
+          for (let v = 0; v < vocabSize; v++) row[v] -= logSum; // log-softmax
+          emission.push(row);
+        }
+
+        const blankId = charToId(tokenizer.pad_token ?? '<pad>') ?? 0;
+        const refText = lyricText.value.trim().toUpperCase().replace(/\s+/g, '|');
+        const refChars = Array.from(refText);
+        const tokens = refChars.map((ch) => charToId(ch) ?? blankId);
+
+        statusEl.textContent = 'Aligning...';
+        const trellis = getTrellis(emission, tokens, blankId);
+        const path = backtrack(trellis, emission, tokens, blankId);
+        const charSegments = mergeRepeats(path, refChars);
+        const words = mergeWords(charSegments, '|');
+
+        const secondsPerFrame = (audioSamples.length / 16000) / numFrame;
+        const wordTimes = words.map((w) => ({
+          word: w.word,
+          start: w.start * secondsPerFrame,
+          end: w.end * secondsPerFrame,
+          score: w.score,
+        }));
+
+        renderResult(wordTimes, audioSamples.length / 16000);
+        statusEl.textContent = `Done — ${wordTimes.length} words aligned.`;
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = 'Error — open devtools console for the full message:\n' + err.message;
+      } finally {
+        runBtn.disabled = false;
+      }
+    });
+
+    function renderResult(words, totalDuration) {
+      timelineEl.innerHTML = '';
+      wordListEl.innerHTML = '';
+      words.forEach((w) => {
+        const left = (w.start / totalDuration) * 100;
+        const width = Math.max(0.6, ((w.end - w.start) / totalDuration) * 100);
+        const block = document.createElement('div');
+        block.className = 'word-block';
+        block.style.left = `${left}%`;
+        block.style.width = `${width}%`;
+        block.textContent = w.word;
+        block.title = `${w.start.toFixed(2)}s – ${w.end.toFixed(2)}s (confidence ${(w.score * 100).toFixed(0)}%)`;
+        timelineEl.appendChild(block);
+
+        const row = document.createElement('div');
+        row.textContent = `${w.word.padEnd(14)} ${w.start.toFixed(2)}s -> ${w.end.toFixed(2)}s   (${(w.score * 100).toFixed(0)}%)`;
+        wordListEl.appendChild(row);
+      });
+    }
+  </script>
+</body>
+</html>

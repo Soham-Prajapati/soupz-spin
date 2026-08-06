@@ -1,26 +1,50 @@
 {
   "manifest_version": 3,
-  "name": "Now Playing Screensaver: YT Music",
-  "version": "0.1.0",
-  "description": "Fullscreen now-playing display for YouTube Music: hi-res art, synced lyrics, ambient backdrop. Built for a second monitor.",
-  "permissions": ["storage", "system.display", "windows"],
+  "name": "Soupz Spin",
+  "version": "0.5.0",
+  "description": "Fullscreen now-playing display for YouTube Music: word-level synced lyrics, YTM's own hi-res art, ambient backdrop. Built for a second monitor.",
+  "permissions": [
+    "storage",
+    "unlimitedStorage",
+    "system.display",
+    "scripting",
+    "nativeMessaging"
+  ],
   "host_permissions": [
     "https://music.youtube.com/*",
     "https://lrclib.net/*",
+    "https://unison.boidu.dev/*",
+    "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/*",
     "https://itunes.apple.com/*",
     "https://api.lyrics.ovh/*"
   ],
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "type": "module"
   },
   "content_scripts": [
     {
       "matches": ["https://music.youtube.com/*"],
       "js": ["content-ytmusic.js"],
-      "run_at": "document_idle"
+      "run_at": "document_start"
     }
   ],
+  "web_accessible_resources": [
+    {
+      "resources": ["ytm-main.js"],
+      "matches": ["https://music.youtube.com/*"]
+    }
+  ],
+  "commands": {
+    "open-display": {
+      "suggested_key": {
+        "default": "Alt+Shift+S",
+        "mac": "Alt+Shift+S"
+      },
+      "description": "Open the Soupz Spin display"
+    }
+  },
   "action": {
-    "default_title": "Open Now Playing Screensaver"
+    "default_title": "Open Soupz Spin display"
   }
 }

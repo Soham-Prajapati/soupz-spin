@@ -1,0 +1,9 @@
+{
+  "name": "com.soupz.spin",
+  "description": "Soupz Spin now-playing bridge (YouTube Music -> ~/Music/SoupzSpin/now-playing.json)",
+  "path": "__HOST_LAUNCHER__",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://__EXTENSION_ID__/"
+  ]
+}

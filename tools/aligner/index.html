@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Word-level lyric aligner</title>
+<style>
+  :root {
+    --bg:#0d0d0f; --panel:#151518; --line:#26262b; --ink:#ececed; --ink2:#9a9aa2;
+    --accent:#e7b65c; --accent-dim:rgba(231,182,92,.18); --good:#63c98a; --warn:#e07a5f;
+    --r:10px;
+  }
+  * { box-sizing:border-box; }
+  body { font-family:-apple-system,system-ui,sans-serif; background:var(--bg); color:var(--ink);
+         padding:40px 24px 80px; max-width:1000px; margin:0 auto; line-height:1.5; }
+  h1 { font-size:22px; margin:0 0 6px; letter-spacing:-.01em; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--ink2);
+       font-weight:600; margin:32px 0 10px; }
+  p.lead { color:var(--ink2); font-size:14px; margin:0 0 4px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:var(--r); padding:16px; }
+  textarea { width:100%; min-height:130px; background:var(--panel); color:var(--ink);
+             border:1px solid var(--line); border-radius:var(--r); padding:12px;
+             font:13px/1.6 "SF Mono",Menlo,monospace; resize:vertical; }
+  /* The default file input and audio element are grey system chrome that reads
+     as unfinished next to everything else. Style the parts that are stylable. */
+  input[type=file] {
+    color:var(--ink2); font-size:13px; width:100%;
+    background:var(--panel); border:1px dashed var(--line); border-radius:var(--r);
+    padding:14px; cursor:pointer; transition:border-color .15s ease, background .15s ease;
+  }
+  input[type=file]:hover { border-color:var(--accent); background:#191a1d; }
+  input[type=file]::file-selector-button {
+    background:var(--accent); color:#111; border:none; border-radius:7px;
+    padding:8px 15px; font:inherit; font-weight:650; font-size:13px;
+    margin-right:14px; cursor:pointer;
+  }
+  input[type=file]::file-selector-button:hover { filter:brightness(1.08); }
+  audio {
+    width:100%; margin-top:10px; height:38px;
+    border-radius:var(--r); background:var(--panel);
+  }
+  audio::-webkit-media-controls-panel { background:var(--panel); }
+  button { background:var(--accent); color:#111; border:none; padding:11px 20px; border-radius:8px;
+           font-weight:650; font-size:14px; cursor:pointer; }
+  button:disabled { opacity:.35; cursor:not-allowed; }
+  button.ghost { background:transparent; color:var(--ink2); border:1px solid var(--line); font-weight:500; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:14px; }
+  #status { margin-top:12px; font:12.5px/1.6 "SF Mono",Menlo,monospace; color:var(--ink2); white-space:pre-wrap; }
+  .err { color:var(--warn); }
+
+  /* timeline */
+  #timeline { position:relative; height:auto; min-height:56px; background:var(--panel);
+              border:1px solid var(--line); border-radius:var(--r); margin-top:14px;
+              overflow:hidden; padding:8px 0; }
+  .lane { position:relative; height:26px; margin:3px 0; }
+  .wblock { position:absolute; top:2px; bottom:2px; background:var(--accent-dim);
+            border:1px solid var(--accent); border-radius:4px; font-size:10.5px; color:#fff;
+            display:flex; align-items:center; justify-content:center; overflow:hidden;
+            padding:0 3px; white-space:nowrap; }
+  .wblock.held { background:rgba(231,182,92,.42); box-shadow:0 0 12px rgba(231,182,92,.55); }
+  .gap { position:absolute; top:2px; bottom:2px; background:repeating-linear-gradient(45deg,
+         rgba(255,255,255,.04) 0 6px, transparent 6px 12px); border-radius:4px; }
+
+  /* karaoke preview */
+  #karaoke { margin-top:14px; padding:26px 20px; background:var(--panel);
+             border:1px solid var(--line); border-radius:var(--r); min-height:110px;
+             display:flex; flex-direction:column; justify-content:center; gap:10px; }
+  .kline { font-size:23px; font-weight:600; letter-spacing:-.01em; text-align:center;
+           opacity:.28; transition:opacity .25s ease; }
+  .kline.active { opacity:1; }
+  .kword { color:#54545c; transition:color .06s linear; position:relative; }
+  .kword.lit { color:var(--accent); text-shadow:0 0 14px rgba(231,182,92,.75); }
+  .kword.sustain { text-shadow:0 0 26px rgba(231,182,92,.95), 0 0 52px rgba(231,182,92,.5); }
+  .kgap { text-align:center; color:var(--ink2); font-size:13px; letter-spacing:.22em; }
+
+  table { width:100%; border-collapse:collapse; font:12.5px/1.7 "SF Mono",Menlo,monospace; margin-top:12px; }
+  th { text-align:left; color:var(--ink2); font-weight:600; font-size:11px; text-transform:uppercase;
+       letter-spacing:.06em; padding:6px 8px; border-bottom:1px solid var(--line); }
+  td { padding:4px 8px; border-bottom:1px solid rgba(255,255,255,.04); }
+  td.num { text-align:right; color:var(--ink2); }
+  .conf-lo { color:var(--warn); }
+  .conf-hi { color:var(--good); }
+  .tag { display:inline-block; font-size:10px; padding:1px 6px; border-radius:4px;
+         background:rgba(231,182,92,.2); color:var(--accent); margin-left:6px; }
+  details { margin-top:10px; }
+  summary { cursor:pointer; color:var(--ink2); font-size:13px; }
+  code { background:rgba(255,255,255,.06); padding:1px 5px; border-radius:4px; font-size:12px; }
+</style>
+</head>
+<body>
+
+<h1>Word-level lyric aligner</h1>
+<p class="lead">
+  Forced alignment: the words are already known, so this only has to decide <em>when</em> each
+  one is sung. That is a far easier problem than recognition, and it is what makes the
+  long-tail case — songs no lyric database has word timings for — actually solvable.
+</p>
+
+<details>
+  <summary>How the two hard cases are handled</summary>
+  <div class="panel" style="margin-top:10px; font-size:13.5px; color:var(--ink2)">
+    <p style="margin-top:0"><strong style="color:var(--ink)">A held word.</strong>
+    "I will always love <em>youuuuuu</em>" — three quick words then a five-second sustain.
+    A syllable or character-length estimator splits the line proportionally and puts "you"
+    at three characters' worth of time, which is wrong by seconds. CTC has a <em>stay</em>
+    transition: during a sustain the model re-emits the same character frame after frame,
+    so the word simply accumulates more frames. Held words are detected here and marked
+    <span class="tag">held</span>, and the karaoke preview keeps the glow on them for the
+    full duration — which is the whole point.</p>
+
+    <p><strong style="color:var(--ink)">Gaps, drops and instrumental breaks.</strong>
+    This is what breaks naive aligners. Over a whole song the alignment path must run
+    monotonically from start to end, so during an instrumental break it has nowhere to put
+    those frames and stretches the previous line's last word across the entire gap.
+    Two defences here: alignment runs <strong>per line, inside that line's own time
+    window</strong>, so a gap is never inside an alignment; and blank frames are assigned to
+    <strong>nothing</strong> rather than to the nearest word, so silence stays silence.
+    Gaps are shown explicitly on the timeline.</p>
+  </div>
+</details>
+
+<h2>1 · Audio</h2>
+<input type="file" id="audioInput" accept="audio/*" />
+<audio id="audioPreview" controls></audio>
+
+<h2>2 · Lyrics</h2>
+<p class="lead" style="font-size:13px">
+  Paste <strong>synced LRC</strong> (<code>[00:12.34]line</code>) for the good path — line
+  timings become hard anchors, so each line is aligned only inside its own window.
+  Plain text also works but aligns the whole clip in one pass; keep it under ~30 seconds.
+</p>
+<textarea id="lyricText" spellcheck="false" placeholder="[00:00.50]I found a love for me
+[00:04.20]Darling just dive right in
+[00:08.10]
+[00:14.00]And follow my lead"></textarea>
+
+<div class="row">
+  <button id="runBtn" disabled>Align</button>
+  <button id="exportJson" class="ghost" disabled>Export JSON</button>
+  <button id="exportLrc" class="ghost" disabled>Export word-level LRC</button>
+  <label style="color:var(--ink2);font-size:13px;margin-left:auto">
+    <input type="checkbox" id="clampGaps" checked /> clamp words to their line window
+  </label>
+</div>
+<div id="status"></div>
+
+<h2>Karaoke preview</h2>
+<div id="karaoke"><div class="kgap">align something to see the sweep</div></div>
+
+<h2>Timeline</h2>
+<div id="timeline"></div>
+
+<h2>Words</h2>
+<div id="wordTable"></div>
+
+<script type="module">
+import { AutoProcessor, AutoModelForCTC, AutoTokenizer, read_audio }
+  from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3/+esm';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Constants
+// ─────────────────────────────────────────────────────────────────────────────
+
+const MODEL_ID = 'Xenova/wav2vec2-base-960h';   // English only. See note at bottom.
+const SR = 16000;
+
+// wav2vec2's conv feature extractor has strides [5,2,2,2,2,2,2] = 320 samples,
+// so one output frame is EXACTLY 20 ms at 16 kHz. Deriving this as
+// duration/frameCount instead is off by ~0.2%, which is invisible on a 10-second
+// clip and becomes ~360 ms of drift by the end of a 3-minute song.
+const SAMPLES_PER_FRAME = 320;
+const SEC_PER_FRAME = SAMPLES_PER_FRAME / SR;   // 0.02
+
+// A little audio either side of a line so onsets and sustains are not clipped.
+// Results are clamped back to the line window afterwards.
+const PAD_SEC = 0.20;
+
+// A word lasting this much more than the line's median is "held".
+const HELD_RATIO = 2.2;
+
+const $ = (id) => document.getElementById(id);
+const audioInput = $('audioInput'), audioPreview = $('audioPreview'), lyricText = $('lyricText');
+const runBtn = $('runBtn'), statusEl = $('status'), timelineEl = $('timeline');
+const wordTableEl = $('wordTable'), karaokeEl = $('karaoke');
+const exportJsonBtn = $('exportJson'), exportLrcBtn = $('exportLrc'), clampGapsEl = $('clampGaps');
+
+let audioSamples = null, audioUrl = null, result = null;
+let processor, tokenizer, model, vocab = null, blankId = 0;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Text normalisation
+//
+// wav2vec2-base-960h's vocabulary is A-Z, apostrophe, "|" as the word delimiter,
+// and specials. Real lyrics carry commas, periods, parentheses, em-dashes and
+// curly quotes — every one of which has no token id. The previous prototype threw
+// on the first of them, which killed the whole run.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function normalise(line) {
+  const cleaned = line
+    .replace(/[‘’ʼ]/g, "'")            // curly → straight apostrophe
+    .replace(/[“”]/g, '')                   // drop curly quotes
+    .replace(/[‐-―]/g, ' ')                 // dashes → space
+    .toUpperCase()
+    .replace(/[^A-Z' ]+/g, ' ')                       // everything else out
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const words = cleaned.split(' ').filter(Boolean);
+  // Token sequence, plus a map from token index → word index, so a word's span is
+  // simply the min/max frame over its own tokens. No separator-splitting needed.
+  const tokens = [], wordOfToken = [];
+  words.forEach((w, wi) => {
+    if (wi > 0) { tokens.push('|'); wordOfToken.push(-1); }
+    for (const ch of w) { tokens.push(ch); wordOfToken.push(wi); }
+  });
+  return { words, tokens, wordOfToken };
+}
+
+function tokenToId(tok) {
+  if (vocab && Object.prototype.hasOwnProperty.call(vocab, tok)) return vocab[tok];
+  return null;   // caller decides — never throw, one odd character must not kill a song
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Lyric parsing — LRC with timestamps, or plain text
+//
+// An LRC line with a timestamp and NO text is an explicit END MARKER for the
+// previous line. Dropping those is exactly why a 4-second line can end up
+// sweeping for 32 seconds.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function parseLyrics(raw) {
+  const stamped = [];
+  let sawTimestamp = false;
+
+  for (const rawLine of raw.split('\n')) {
+    const times = [...rawLine.matchAll(/\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g)];
+    if (!times.length) {
+      const t = rawLine.trim();
+      if (t) stamped.push({ start: null, end: null, text: t });
+      continue;
+    }
+    sawTimestamp = true;
+    const text = rawLine.replace(/\[[^\]]*\]/g, '').trim();
+    // A line may carry several timestamps (a repeated chorus) — keep every one.
+    for (const m of times) {
+      const frac = m[3] ? parseFloat('0.' + m[3]) : 0;
+      stamped.push({ start: (+m[1]) * 60 + (+m[2]) + frac, end: null, text });
+    }
+  }
+
+  if (!sawTimestamp) return { lines: stamped, synced: false };
+
+  stamped.sort((a, b) => a.start - b.start);
+  // Each line ends where the next begins. An empty-text entry contributes its
+  // timestamp as an end marker and is then dropped.
+  for (let i = 0; i < stamped.length; i++) {
+    stamped[i].end = i + 1 < stamped.length ? stamped[i + 1].start : null;
+  }
+  return { lines: stamped.filter((l) => l.text), synced: true };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CTC forced alignment
+//
+// State (t, j) = "after t frames we have consumed j reference tokens".
+// From (t, j) each frame may:
+//   • emit blank                       → stay at j   (silence, or between sounds)
+//   • re-emit token j-1                → stay at j   (a SUSTAINED sound — the held note)
+//   • emit token j                     → advance to j+1
+// The middle transition is the one that makes held words work.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function buildTrellis(emission, tokenIds) {
+  const T = emission.length, N = tokenIds.length;
+  const trellis = Array.from({ length: T + 1 }, () => new Float64Array(N + 1).fill(-Infinity));
+  trellis[0][0] = 0;
+
+  for (let t = 0; t < T; t++) {
+    const em = emission[t];
+    for (let j = 0; j <= N; j++) {
+      const cur = trellis[t][j];
+      if (cur === -Infinity) continue;
+
+      let stayScore = em[blankId];
+      if (j > 0) stayScore = Math.max(stayScore, em[tokenIds[j - 1]]);  // sustain
+      const stay = cur + stayScore;
+      if (stay > trellis[t + 1][j]) trellis[t + 1][j] = stay;
+
+      if (j < N) {
+        const adv = cur + em[tokenIds[j]];
+        if (adv > trellis[t + 1][j + 1]) trellis[t + 1][j + 1] = adv;
+      }
+    }
+  }
+  return trellis;
+}
+
+// Returns, for every frame, which reference token is sounding — or -1 for blank.
+// Blank frames belong to NOTHING. That is deliberate: attributing them to the
+// nearest word is what smears a word across an instrumental gap.
+function backtrack(trellis, emission, tokenIds) {
+  const T = emission.length, N = tokenIds.length;
+  const frameToken = new Int32Array(T).fill(-1);
+  const frameScore = new Float64Array(T);
+
+  let j = N;
+  for (let t = T; t > 0; t--) {
+    const em = emission[t - 1];
+
+    let stayScore = em[blankId], stayIsSustain = false;
+    if (j > 0 && em[tokenIds[j - 1]] > stayScore) { stayScore = em[tokenIds[j - 1]]; stayIsSustain = true; }
+    const stay = trellis[t - 1][j] + stayScore;
+    const adv = j > 0 ? trellis[t - 1][j - 1] + em[tokenIds[j - 1]] : -Infinity;
+
+    if (adv >= stay) {
+      frameToken[t - 1] = j - 1;
+      frameScore[t - 1] = Math.exp(em[tokenIds[j - 1]]);
+      j -= 1;
+    } else if (stayIsSustain) {
+      frameToken[t - 1] = j - 1;                 // held sound, still this token
+      frameScore[t - 1] = Math.exp(stayScore);
+    } else {
+      frameToken[t - 1] = -1;                    // blank → nobody's
+      frameScore[t - 1] = Math.exp(stayScore);
+    }
+  }
+  return { frameToken, frameScore };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Run the acoustic model over one window and align one line inside it
+// ─────────────────────────────────────────────────────────────────────────────
+
+async function emissionsFor(samples) {
+  const inputs = await processor(samples);
+  const { logits } = await model(inputs);
+  const [, T, V] = logits.dims;
+  const flat = logits.data;
+  const emission = [];
+  for (let t = 0; t < T; t++) {
+    const row = new Float64Array(V);
+    let max = -Infinity;
+    for (let v = 0; v < V; v++) { row[v] = flat[t * V + v]; if (row[v] > max) max = row[v]; }
+    let sum = 0;
+    for (let v = 0; v < V; v++) sum += Math.exp(row[v] - max);
+    const logZ = max + Math.log(sum);
+    for (let v = 0; v < V; v++) row[v] -= logZ;      // log-softmax
+    emission.push(row);
+  }
+  return emission;
+}
+
+async function alignLine(samples, offsetSec, text, windowStart, windowEnd) {
+  const { words, tokens, wordOfToken } = normalise(text);
+  if (!words.length) return [];
+
+  const tokenIds = tokens.map(tokenToId);
+  // Unknown characters are dropped along with their token, rather than throwing.
+  const keep = tokenIds.map((id) => id !== null);
+  const ids = [], wmap = [];
+  tokenIds.forEach((id, i) => { if (keep[i]) { ids.push(id); wmap.push(wordOfToken[i]); } });
+  if (!ids.length) return [];
+
+  const emission = await emissionsFor(samples);
+  if (emission.length < ids.length) return [];       // window too short to hold the text
+
+  const trellis = buildTrellis(emission, ids);
+  const { frameToken, frameScore } = backtrack(trellis, emission, ids);
+
+  // Collapse frames → per-word spans. A word's span is the min/max frame over its
+  // own tokens; blank frames are excluded, so silence never inflates a word.
+  const spans = words.map(() => ({ first: Infinity, last: -1, sum: 0, n: 0 }));
+  frameToken.forEach((tok, f) => {
+    if (tok < 0) return;
+    const wi = wmap[tok];
+    if (wi < 0) return;                              // the "|" separator
+    const s = spans[wi];
+    if (f < s.first) s.first = f;
+    if (f > s.last) s.last = f;
+    s.sum += frameScore[f]; s.n++;
+  });
+
+  const out = words.map((w, i) => {
+    const s = spans[i];
+    if (s.last < 0) return { word: w, start: null, end: null, score: 0, guessed: true };
+    return {
+      word: w,
+      start: offsetSec + s.first * SEC_PER_FRAME,
+      end:   offsetSec + (s.last + 1) * SEC_PER_FRAME,
+      score: s.sum / s.n,
+      guessed: false,
+    };
+  });
+
+  // Any word the model never lit up gets interpolated between its neighbours,
+  // so the output always has a full set of timings.
+  for (let i = 0; i < out.length; i++) {
+    if (!out[i].guessed) continue;
+    let p = i - 1; while (p >= 0 && out[p].guessed) p--;
+    let n = i + 1; while (n < out.length && out[n].guessed) n++;
+    const from = p >= 0 ? out[p].end : (windowStart ?? offsetSec);
+    const to = n < out.length ? out[n].start : (windowEnd ?? offsetSec + 1);
+    const slots = (n < out.length ? n : out.length) - (p >= 0 ? p + 1 : 0);
+    const idx = i - (p >= 0 ? p + 1 : 0);
+    const step = (to - from) / Math.max(1, slots);
+    out[i].start = from + step * idx;
+    out[i].end = from + step * (idx + 1);
+  }
+
+  if (clampGapsEl.checked && windowStart != null && windowEnd != null) {
+    for (const w of out) {
+      w.start = Math.max(windowStart, Math.min(w.start, windowEnd));
+      w.end = Math.max(w.start, Math.min(w.end, windowEnd));
+    }
+  }
+  return out;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Driver
+// ─────────────────────────────────────────────────────────────────────────────
+
+audioInput.addEventListener('change', async () => {
+  const file = audioInput.files[0]; if (!file) return;
+  if (audioUrl) URL.revokeObjectURL(audioUrl);
+  audioUrl = URL.createObjectURL(file);
+  audioPreview.src = audioUrl;
+  say('Decoding audio…');
+  try {
+    audioSamples = await read_audio(audioUrl, SR);
+    say(`Audio ready — ${(audioSamples.length / SR).toFixed(1)}s at ${SR} Hz mono.`);
+  } catch (e) { say('Could not decode that file: ' + e.message, true); }
+  ready();
+});
+lyricText.addEventListener('input', ready);
+function ready() { runBtn.disabled = !(audioSamples && lyricText.value.trim()); }
+function say(msg, bad = false) { statusEl.textContent = msg; statusEl.className = bad ? 'err' : ''; }
+
+async function loadModel() {
+  if (model) return;
+  say('Loading acoustic model — first run downloads ~100 MB, cached afterwards…');
+  [processor, tokenizer, model] = await Promise.all([
+    AutoProcessor.from_pretrained(MODEL_ID),
+    AutoTokenizer.from_pretrained(MODEL_ID),
+    AutoModelForCTC.from_pretrained(MODEL_ID),
+  ]);
+  vocab = tokenizer.model?.vocab ?? tokenizer.model?.tokens_to_ids ?? null;
+  if (vocab instanceof Map) vocab = Object.fromEntries(vocab);
+  blankId = tokenToId('<pad>') ?? tokenToId(tokenizer.pad_token) ?? 0;
+  say('Model ready.');
+}
+
+runBtn.addEventListener('click', async () => {
+  runBtn.disabled = true;
+  try {
+    await loadModel();
+    const { lines, synced } = parseLyrics(lyricText.value);
+    if (!lines.length) { say('No lyric lines found.', true); return; }
+
+    const totalDur = audioSamples.length / SR;
+    const aligned = [];
+
+    if (!synced) {
+      // No anchors: one pass over the whole clip. Fine for a short clip, and the
+      // reason the LRC path exists.
+      say(`No timestamps found — aligning all ${lines.length} line(s) in one pass over ${totalDur.toFixed(1)}s.`);
+      const text = lines.map((l) => l.text).join(' ');
+      const words = await alignLine(audioSamples, 0, text, 0, totalDur);
+      aligned.push({ text, start: 0, end: totalDur, words });
+    } else {
+      for (let i = 0; i < lines.length; i++) {
+        const ln = lines[i];
+        const wStart = Math.max(0, ln.start);
+        const wEnd = Math.min(totalDur, ln.end ?? totalDur);
+        if (wEnd - wStart < 0.12) continue;
+        say(`Aligning line ${i + 1} of ${lines.length}…`);
+
+        // Pad the window, then clamp results back inside it.
+        const from = Math.max(0, Math.floor((wStart - PAD_SEC) * SR));
+        const to = Math.min(audioSamples.length, Math.ceil((wEnd + PAD_SEC) * SR));
+        const slice = audioSamples.subarray(from, to);
+        const words = await alignLine(slice, from / SR, ln.text, wStart, wEnd);
+        aligned.push({ text: ln.text, start: wStart, end: wEnd, words });
+      }
+    }
+
+    result = { duration: totalDur, lines: aligned };
+    render();
+    const n = aligned.reduce((s, l) => s + l.words.length, 0);
+    const guessed = aligned.reduce((s, l) => s + l.words.filter((w) => w.guessed).length, 0);
+    say(`Done — ${n} words across ${aligned.length} line(s)`
+      + (guessed ? `, ${guessed} interpolated (the model never lit them up).` : '.'));
+    exportJsonBtn.disabled = exportLrcBtn.disabled = false;
+  } catch (err) {
+    console.error(err);
+    say('Failed: ' + err.message + '\n(full trace in the devtools console)', true);
+  } finally {
+    runBtn.disabled = false;
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Rendering
+// ─────────────────────────────────────────────────────────────────────────────
+
+function markHeld(words) {
+  const durs = words.map((w) => w.end - w.start).filter((d) => d > 0).sort((a, b) => a - b);
+  if (!durs.length) return;
+  const median = durs[Math.floor(durs.length / 2)];
+  words.forEach((w) => { w.held = (w.end - w.start) > median * HELD_RATIO; });
+}
+
+function render() {
+  timelineEl.innerHTML = '';
+  const D = result.duration;
+  result.lines.forEach((line) => {
+    markHeld(line.words);
+    const lane = document.createElement('div');
+    lane.className = 'lane';
+
+    // Gaps first, so word blocks paint over them.
+    let cursor = line.start;
+    const marks = [...line.words].sort((a, b) => a.start - b.start);
+    for (const w of marks) {
+      if (w.start - cursor > 0.35) addGap(lane, cursor, w.start, D);
+      cursor = Math.max(cursor, w.end);
+    }
+    if (line.end - cursor > 0.35) addGap(lane, cursor, line.end, D);
+
+    for (const w of line.words) {
+      const b = document.createElement('div');
+      b.className = 'wblock' + (w.held ? ' held' : '');
+      b.style.left = `${(w.start / D) * 100}%`;
+      b.style.width = `${Math.max(0.5, ((w.end - w.start) / D) * 100)}%`;
+      b.textContent = w.word;
+      b.title = `${w.word} · ${w.start.toFixed(2)}–${w.end.toFixed(2)}s `
+              + `(${(w.end - w.start).toFixed(2)}s, confidence ${(w.score * 100).toFixed(0)}%)`
+              + (w.held ? ' · HELD' : '') + (w.guessed ? ' · interpolated' : '');
+      lane.appendChild(b);
+    }
+    timelineEl.appendChild(lane);
+  });
+
+  // table
+  const rows = result.lines.flatMap((l) => l.words);
+  wordTableEl.innerHTML =
+    `<table><thead><tr><th>word</th><th>start</th><th>end</th><th>dur</th><th>conf</th><th></th></tr></thead><tbody>`
+    + rows.map((w) => {
+        const d = w.end - w.start;
+        const c = (w.score * 100).toFixed(0);
+        const cls = w.score > .6 ? 'conf-hi' : w.score < .25 ? 'conf-lo' : '';
+        return `<tr><td>${w.word}</td><td class="num">${w.start.toFixed(2)}</td>`
+             + `<td class="num">${w.end.toFixed(2)}</td><td class="num">${d.toFixed(2)}</td>`
+             + `<td class="num ${cls}">${c}%</td>`
+             + `<td>${w.held ? '<span class="tag">held</span>' : ''}`
+             + `${w.guessed ? '<span class="tag">guessed</span>' : ''}</td></tr>`;
+      }).join('')
+    + `</tbody></table>`;
+
+  buildKaraoke();
+}
+
+function addGap(lane, from, to, D) {
+  const g = document.createElement('div');
+  g.className = 'gap';
+  g.style.left = `${(from / D) * 100}%`;
+  g.style.width = `${((to - from) / D) * 100}%`;
+  g.title = `gap · ${(to - from).toFixed(2)}s`;
+  lane.appendChild(g);
+}
+
+let kNodes = [];
+function buildKaraoke() {
+  karaokeEl.innerHTML = '';
+  kNodes = [];
+  result.lines.forEach((line) => {
+    const el = document.createElement('div');
+    el.className = 'kline';
+    const wordEls = line.words.map((w) => {
+      const s = document.createElement('span');
+      s.className = 'kword';
+      s.textContent = w.word + ' ';
+      el.appendChild(s);
+      return { el: s, w };
+    });
+    karaokeEl.appendChild(el);
+    kNodes.push({ el, line, wordEls });
+  });
+  if (!kNodes.length) karaokeEl.innerHTML = '<div class="kgap">nothing aligned</div>';
+}
+
+// Drive the sweep off the audio clock.
+function tick() {
+  if (result && kNodes.length) {
+    const t = audioPreview.currentTime;
+    for (const { el, line, wordEls } of kNodes) {
+      const active = t >= line.start - .25 && t <= line.end + .25;
+      el.classList.toggle('active', active);
+      for (const { el: wEl, w } of wordEls) {
+        const lit = t >= w.start && t < w.end;
+        wEl.classList.toggle('lit', lit);
+        // A held word keeps its glow — and gets a stronger one — for as long as
+        // it is actually being sung. This is the behaviour the whole thing is for.
+        wEl.classList.toggle('sustain', lit && w.held);
+      }
+    }
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Export
+// ─────────────────────────────────────────────────────────────────────────────
+
+function download(name, text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const stamp = (s) => {
+  const m = Math.floor(s / 60), sec = s - m * 60;
+  return `${String(m).padStart(2, '0')}:${sec.toFixed(2).padStart(5, '0')}`;
+};
+exportJsonBtn.addEventListener('click', () => download('aligned.json', JSON.stringify(result, null, 2)));
+exportLrcBtn.addEventListener('click', () => {
+  // Enhanced LRC: word timings inline as <mm:ss.xx>, the format karaoke players expect.
+  const out = result.lines.map((l) =>
+    `[${stamp(l.start)}]` + l.words.map((w) => `<${stamp(w.start)}>${w.word}`).join(' ')
+  ).join('\n');
+  download('aligned.lrc', out);
+});
+</script>
+</body>
+</html>

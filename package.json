@@ -1,0 +1,10 @@
+{
+  "name": "soupz-spin",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "description": "Soupz Spin — a YouTube Music second-screen display and native menu-bar bridge.",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

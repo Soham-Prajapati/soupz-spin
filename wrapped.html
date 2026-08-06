@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Soupz Spin — Wrapped</title>
+  <link rel="stylesheet" href="wrapped.css" />
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <p class="eyebrow">SOUPZ SPIN</p>
+        <h1>Your listening, unwrapped.</h1>
+        <p id="subtitle">Built locally from tracks you actually listened to.</p>
+      </div>
+      <div class="toolbar">
+        <label>
+          Period
+          <select id="period">
+            <option value="30">Last 30 days</option>
+            <option value="90">Last 90 days</option>
+            <option value="365">Last year</option>
+            <option value="0">All time</option>
+          </select>
+        </label>
+        <button id="exportJson">Export JSON</button>
+        <button id="exportCsv">Export CSV</button>
+      </div>
+    </header>
+
+    <div id="bridge" class="bridge">Checking native bridge…</div>
+    <div id="migration" class="migration" hidden></div>
+
+    <section id="empty" class="empty" hidden>
+      <h2>No counted plays yet.</h2>
+      <p>Spin counts a listen after 30 seconds or half the track, whichever comes first.</p>
+    </section>
+
+    <div id="report" hidden>
+      <section class="stats" aria-label="Listening totals">
+        <article><span>Listening time</span><strong id="totalTime">—</strong></article>
+        <article><span>Counted plays</span><strong id="totalPlays">—</strong></article>
+        <article><span>Artists</span><strong id="artistCount">—</strong></article>
+        <article><span>Tracks</span><strong id="trackCount">—</strong></article>
+      </section>
+
+      <section class="grid">
+        <article class="panel feature">
+          <p class="eyebrow">TOP ARTIST</p>
+          <h2 id="topArtist">—</h2>
+          <p id="topArtistDetail"></p>
+        </article>
+        <article class="panel">
+          <div class="panel-title"><h2>Top artists</h2><span>by listening time</span></div>
+          <ol id="artists"></ol>
+        </article>
+        <article class="panel wide tracks-panel">
+          <div class="panel-title"><h2>Top tracks</h2><span>by plays</span></div>
+          <ol id="tracks" tabindex="0" aria-label="Top tracks ranked by plays"></ol>
+        </article>
+        <article class="panel wide">
+          <div class="panel-title"><h2>When you listen</h2><span id="peakHour"></span></div>
+          <div id="hours" class="hours" aria-label="Plays by hour"></div>
+        </article>
+        <article class="panel wide">
+          <div class="panel-title"><h2>Recent listens</h2><span>latest counted plays</span></div>
+          <div id="recent" class="recent"></div>
+        </article>
+      </section>
+    </div>
+  </main>
+  <script type="module" src="wrapped.js"></script>
+</body>
+</html>
